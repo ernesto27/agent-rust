@@ -1,6 +1,7 @@
 use std::{
-    env,
-    io::{self, BufRead, Write},
+    env, fs,
+    io::{self, BufRead, Read, Write},
+    path::Path,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -17,6 +18,7 @@ use types::ChatMessage;
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const DEFAULT_MODEL: &str = "gpt-4.1";
+const DEFAULT_SYSTEM_PROMPT: &str = include_str!("prompt.md");
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -44,17 +46,7 @@ async fn main() -> Result<()> {
     let client = reqwest::Client::builder()
         .build()
         .context("Failed to create HTTP client")?;
-    let mut history: Vec<ChatMessage> = vec![ChatMessage::text(
-        "system",
-        format!(
-            "You are a coding assistant.\n\
-             Be concise and direct.\n\
-             Help the user with programming tasks.\n\
-             Work in the current working directory: {}\n\
-             Be clear about what you know and what you have actually done.",
-            cwd.display()
-        ),
-    )];
+    let mut history = vec![ChatMessage::text("system", system_prompt(&cwd)?)];
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
@@ -101,6 +93,53 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn system_prompt(cwd: &Path) -> Result<String> {
+    if let Some(prompt) = local_system_prompt(cwd)? {
+        return Ok(prompt);
+    }
+    Ok(DEFAULT_SYSTEM_PROMPT
+        .trim_end_matches('\n')
+        .replace("{cwd}", &cwd.to_string_lossy()))
+}
+
+fn local_system_prompt(cwd: &Path) -> Result<Option<String>> {
+    let path = cwd.join("SYSTEM_PROMPT.md");
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) => ensure!(
+            metadata.is_file(),
+            "System prompt must be a regular file: {}",
+            path.display()
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Failed to inspect system prompt: {}", path.display()));
+        }
+    }
+    read_system_prompt(&path)
+        .map(Some)
+        .with_context(|| format!("Failed to read system prompt: {}", path.display()))
+}
+
+fn read_system_prompt(path: &Path) -> Result<String> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Do not follow a substituted symlink or block opening a substituted FIFO.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path)?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "System prompt is no longer a regular file"
+    );
+    let mut prompt = String::new();
+    file.read_to_string(&mut prompt)?;
+    Ok(prompt)
 }
 
 fn env_or_default(name: &str, default: &str) -> Result<String> {

@@ -327,6 +327,81 @@ async fn two_turns_replay_exact_history_and_cwd_with_configured_wire_fields() {
 }
 
 #[tokio::test]
+async fn cwd_system_prompt_is_loaded_without_git_and_kept_for_the_session() {
+    let parent = TestDir::new();
+    let cwd = parent.0.join("nested");
+    fs::create_dir(&cwd).unwrap();
+    let filename = "SYSTEM_PROMPT.md";
+    let original = "Original\n";
+    fs::write(parent.0.join(filename), "Not the cwd prompt\n").unwrap();
+    fs::write(cwd.join(filename), original).unwrap();
+    let replacement = json!({"path":"SYSTEM_PROMPT.md","content":"Updated\n"}).to_string();
+    let (output, requests, _) = run(
+        b"first\nsecond\n/exit\n",
+        vec![
+            tool_reply(vec![write_call(0, "replace-prompt", &replacement)]),
+            answer("first reply"),
+            answer("second reply"),
+        ],
+        |command| {
+            command.current_dir(&cwd);
+        },
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "first reply\nsecond reply\n");
+    assert_eq!(
+        stderr(&output),
+        "> write \"SYSTEM_PROMPT.md\"\n@@ -1 +1 @@\n-Original\n+Updated\n> > "
+    );
+    assert_eq!(fs::read_to_string(cwd.join(filename)).unwrap(), "Updated\n");
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        let messages = request.body["messages"].as_array().unwrap();
+        assert_eq!(messages[0], json!({"role":"system", "content":original}));
+        assert!(
+            messages[1..]
+                .iter()
+                .all(|message| message["role"] != "system")
+        );
+    }
+    let (output, requests, _) = run(b"new session\n/exit\n", vec![answer("done")], |command| {
+        command.current_dir(&cwd);
+    })
+    .await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "done\n");
+    assert_eq!(stderr(&output), "> > ");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].body["messages"][0],
+        json!({"role":"system", "content":"Updated\n"})
+    );
+}
+
+#[tokio::test]
+async fn nonregular_cwd_system_prompt_is_rejected_before_any_request() {
+    let cwd = TestDir::new();
+    let path = cwd.0.join("SYSTEM_PROMPT.md");
+    fs::create_dir(&path).unwrap();
+    let (output, requests, _) = run(b"hello\n", vec![answer("unexpected")], |command| {
+        command.current_dir(&cwd.0);
+    })
+    .await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "Error: System prompt must be a regular file: {}\n",
+            path.display()
+        )
+    );
+    assert!(requests.is_empty());
+    assert!(path.is_dir());
+}
+
+#[tokio::test]
 async fn blank_lines_crlf_slash_text_and_final_unterminated_line() {
     let (output, requests, _) = run(
         b"\n \t\r\n/help\r\n final \t",

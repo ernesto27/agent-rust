@@ -9,6 +9,7 @@ dependencies = [
  "anyhow",
  "eventsource-stream",
  "futures",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

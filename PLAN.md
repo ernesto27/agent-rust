@@ -129,13 +129,17 @@ HTTP mocks and throwaway directories. Step 6 Bash guardrails remain deferred.
 
 ### Step 8: `write` and `edit` tools
 - [x] `write { path, content }` creates parent directories and overwrites the file. It writes the supplied UTF-8 bytes verbatim, refuses a symlink or other non-regular file as the final destination, and returns a short confirmation. A bounded diff preview goes to stderr, not to the model.
-- [ ] `edit { path, old_text, new_text }`, exact replacement only (like pi):
-  - [ ] Error if `old_texi wat` is not found: "not found, re-read the file".
-  - [ ] Error if it is found more than once: "found N times, add more surrounding context".
-- [ ] Return a short confirmation; print a small diff with `similar` for the human.
-- [ ] For `edit`, keep the original line endings (`\r\n` vs `\n`).
+- [x] `edit { path, old_text, new_text }`, exact replacement only (like pi):
+  - [x] Error if `old_text` is not found: "not found, re-read the file".
+  - [x] Error if it is found more than once: "found N times, add more surrounding context".
+- [x] Return a short confirmation; print a small diff with `similar` for the human.
+- [ ] For `edit`, keep the original line endings (`\r\n` vs `\n`). CRLF preservation is tested; an LF file can still gain CRLF endings from replacement text.
+- [ ] Make `edit` reject positional JSON arrays, as required by its object-only tool schema.
 
 **Done when:** "create hello.py that prints hi, then change it to print bye" works using only `write` + `edit`.
+
+The acceptance example passed against a local HTTP mock in a throwaway
+directory. No live provider was used.
 
 > 🎯 **Milestone: this is a working coding agent.** Try a real task, such as "add a test to a small project and make it pass".
 
@@ -144,7 +148,8 @@ HTTP mocks and throwaway directories. Step 6 Bash guardrails remain deferred.
 ## Phase 3: Make it pleasant
 
 ### Step 9: Context: system prompt, environment, AGENTS.md
-- [ ] Move the system prompt to `src/prompt.md` (`include_str!`). Keep it under about 1000 tokens, tool descriptions included.
+- [x] Move the system prompt to `src/prompt.md` (`include_str!`). Keep it under about 1000 tokens, tool descriptions included.
+- [x] At startup, look for `SYSTEM_PROMPT.md` only in the current working directory. Its contents replace the built-in prompt verbatim. If the file is missing, use the built-in prompt. Git is not required, and parent directories are not searched. The override must be a regular UTF-8 file, not a symlink. Restart to pick up edits. Only run the agent in directories you trust: this file can direct the model to use its tools.
 - [ ] Append an environment block: cwd, OS, date and whether the cwd is a git repo.
 - [ ] Load `AGENTS.md` from `~/.config/agent/` and from every directory from the git root down to the cwd. Concatenate them root-first.
 - [ ] **Prompt caching is automatic on OpenAI** for prompts of 1024+ tokens with an identical prefix. Keep the start of the request stable: system prompt first, tools in a fixed order, and nothing that changes every turn (such as seconds in a timestamp) in the system prompt.

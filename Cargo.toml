@@ -13,3 +13,6 @@ serde_json = "1.0.154"
 similar = "2.7"
 tempfile = "3"
 tokio = { version = "1.54.1", features = ["full"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
