@@ -335,6 +335,7 @@ async fn cwd_system_prompt_is_loaded_without_git_and_kept_for_the_session() {
     let original = "Original\n";
     fs::write(parent.0.join(filename), "Not the cwd prompt\n").unwrap();
     fs::write(cwd.join(filename), original).unwrap();
+    fs::write(cwd.join("AGENTS.md"), "Not in a Git checkout\n").unwrap();
     let replacement = json!({"path":"SYSTEM_PROMPT.md","content":"Updated\n"}).to_string();
     let (output, requests, _) = run(
         b"first\nsecond\n/exit\n",
@@ -377,6 +378,67 @@ async fn cwd_system_prompt_is_loaded_without_git_and_kept_for_the_session() {
         requests[0].body["messages"][0],
         json!({"role":"system", "content":"Updated\n"})
     );
+}
+
+#[tokio::test]
+async fn project_instructions_are_loaded_root_first_and_stay_in_the_project() {
+    let fixture = TestDir::new();
+    let repo = fixture.0.join("repo");
+    let cwd = repo.join("packages/gap/app");
+    let sibling = repo.join("sibling");
+    let home = fixture.0.join("home");
+    let config = home.join(".config/agent");
+    for dir in [&cwd, &sibling, &config] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let init = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{}", stderr(&init));
+    for (dir, instructions) in [
+        (&fixture.0, "Outside the project"),
+        (&config, "Global instructions"),
+        (&sibling, "Sibling instructions"),
+        (&repo, "Root instructions\n"),
+        (&repo.join("packages"), "Package instructions"),
+        (&cwd, "App instructions\n"),
+    ] {
+        fs::write(dir.join("AGENTS.md"), instructions).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        fixture.0.join("AGENTS.md"),
+        cwd.parent().unwrap().join("AGENTS.md"),
+    )
+    .unwrap();
+    fs::write(cwd.join("SYSTEM_PROMPT.md"), "Local prompt\n").unwrap();
+
+    let (output, requests, _) = run(
+        b"first\nsecond\n/exit\n",
+        vec![answer("one"), answer("two")],
+        |command| {
+            command
+                .current_dir(&cwd)
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"));
+        },
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "one\ntwo\n");
+    assert_eq!(stderr(&output), "> > > ");
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert_eq!(
+            request.body["messages"][0],
+            json!({
+                "role": "system",
+                "content": "Local prompt\n\n\nProject instructions:\n\nRoot instructions\n\n\nPackage instructions\n\nApp instructions\n"
+            })
+        );
+    }
 }
 
 #[tokio::test]

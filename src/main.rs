@@ -96,12 +96,58 @@ async fn main() -> Result<()> {
 }
 
 fn system_prompt(cwd: &Path) -> Result<String> {
-    if let Some(prompt) = local_system_prompt(cwd)? {
-        return Ok(prompt);
+    let mut prompt = match local_system_prompt(cwd)? {
+        Some(prompt) => prompt,
+        None => DEFAULT_SYSTEM_PROMPT
+            .trim_end_matches('\n')
+            .replace("{cwd}", &cwd.to_string_lossy()),
+    };
+    let instructions = project_instructions(cwd)?;
+    if !instructions.is_empty() {
+        prompt.push_str("\n\nProject instructions:\n\n");
+        prompt.push_str(&instructions.join("\n\n"));
     }
-    Ok(DEFAULT_SYSTEM_PROMPT
-        .trim_end_matches('\n')
-        .replace("{cwd}", &cwd.to_string_lossy()))
+    Ok(prompt)
+}
+
+fn project_instructions(cwd: &Path) -> Result<Vec<String>> {
+    let mut directories = Vec::new();
+    for dir in cwd.ancestors() {
+        directories.push(dir);
+        // A checkout has a .git directory; worktrees and submodules use a .git file.
+        let marker = dir.join(".git");
+        let is_checkout = match fs::metadata(&marker) {
+            Ok(metadata) => metadata.is_dir() || metadata.is_file(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("Failed to inspect Git marker: {}", marker.display())
+                });
+            }
+        };
+        if is_checkout {
+            let mut instructions = Vec::new();
+            for dir in directories.into_iter().rev() {
+                let path = dir.join("AGENTS.md");
+                match fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.is_file() => {
+                        instructions.push(read_system_prompt(&path).with_context(|| {
+                            format!("Failed to read project instructions: {}", path.display())
+                        })?)
+                    }
+                    Ok(_) => (),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                    Err(error) => {
+                        return Err(error).with_context(|| {
+                            format!("Failed to inspect project instructions: {}", path.display())
+                        });
+                    }
+                }
+            }
+            return Ok(instructions);
+        }
+    }
+    Ok(Vec::new())
 }
 
 fn local_system_prompt(cwd: &Path) -> Result<Option<String>> {

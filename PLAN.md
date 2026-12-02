@@ -149,9 +149,9 @@ directory. No live provider was used.
 
 ### Step 9: Context: system prompt, environment, AGENTS.md
 - [x] Move the system prompt to `src/prompt.md` (`include_str!`). Keep it under about 1000 tokens, tool descriptions included.
-- [x] At startup, look for `SYSTEM_PROMPT.md` only in the current working directory. Its contents replace the built-in prompt verbatim. If the file is missing, use the built-in prompt. Git is not required, and parent directories are not searched. The override must be a regular UTF-8 file, not a symlink. Restart to pick up edits. Only run the agent in directories you trust: this file can direct the model to use its tools.
+- [x] At startup, look for `SYSTEM_PROMPT.md` only in the current working directory. Its contents replace the built-in prompt verbatim, before any project instructions are appended. If the file is missing, use the built-in prompt. Git is not required, and parent directories are not searched. The override must be a regular UTF-8 file, not a symlink. Restart to pick up edits. Only run the agent in directories you trust: this file can direct the model to use its tools.
 - [ ] Append an environment block: cwd, OS, date and whether the cwd is a git repo.
-- [ ] Load `AGENTS.md` from `~/.config/agent/` and from every directory from the git root down to the cwd. Concatenate them root-first.
+- [x] At startup, append regular UTF-8 `AGENTS.md` files to the system message, root-first, from the nearest Git checkout root (identified by a `.git` directory or file) to the cwd. Skip symlinks and missing files. Do not look in home/config directories, above the checkout root, or in sibling directories. Outside a Git checkout, load no `AGENTS.md`.
 - [ ] **Prompt caching is automatic on OpenAI** for prompts of 1024+ tokens with an identical prefix. Keep the start of the request stable: system prompt first, tools in a fixed order, and nothing that changes every turn (such as seconds in a timestamp) in the system prompt.
   - [ ] Print `usage.prompt_tokens_details.cached_tokens` to confirm cache hits.
 

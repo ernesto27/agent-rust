@@ -216,9 +216,8 @@ The order matters for prompt caching. Keep the stable parts first:
 
 1. **System prompt.** Short, pi-style, about 500 tokens: identity, conciseness, "read before editing", "verify with tests" and tool tips.
 2. **Environment block:** cwd, OS, shell, date, git branch and status summary. It changes rarely, so place it after the static prompt.
-3. **Project instructions:** `AGENTS.md`, then `CLAUDE.md` as a fallback.
-   - Load order: the global `~/.config/<agent>/AGENTS.md`, then every directory from the git root down to the cwd, concatenated root-first.
-   - Byte budget: 32 KiB.
+3. **Project instructions:** `AGENTS.md` from the nearest Git checkout root down to the cwd, concatenated root-first. No global or home configuration is loaded. Outside a Git checkout, no project instructions are loaded.
+   - Future byte budget: 32 KiB.
 4. **Tool definitions**, sorted by a fixed order.
 5. **History.**
 6. **Reminders:** a `<system-reminder>` text block appended to the latest user message. Use it for "file X changed on disk since you read it", the current todo state and the remaining step budget. Keep these out of the system prompt.
