@@ -1,7 +1,8 @@
 use std::{
     env, fs,
-    io::{self, BufRead, Read, Write},
+    io::{self, BufRead, IsTerminal, Read, Write},
     path::Path,
+    process::{Command, Stdio},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -47,13 +48,19 @@ async fn main() -> Result<()> {
         .build()
         .context("Failed to create HTTP client")?;
     let mut history = vec![ChatMessage::text("system", system_prompt(&cwd)?)];
+    let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
     let mut line = String::new();
 
     loop {
-        write!(stderr, "> ").context("Failed to write input prompt")?;
+        if interactive {
+            write!(stderr, "{}", terminal_prompt(&cwd))
+        } else {
+            write!(stderr, "> ")
+        }
+        .context("Failed to write input prompt")?;
         stderr.flush().context("Failed to flush input prompt")?;
         line.clear();
         if stdin.read_line(&mut line).context("Failed to read stdin")? == 0 {
@@ -95,6 +102,40 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+fn terminal_prompt(cwd: &Path) -> String {
+    let mut prompt = single_line(&cwd.to_string_lossy());
+    if let Ok(output) = Command::new("git")
+        .args(["branch", "--show-current"])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        && output.status.success()
+    {
+        let branch = String::from_utf8_lossy(&output.stdout);
+        let branch = branch.trim_end_matches(['\r', '\n']);
+        if !branch.is_empty() {
+            prompt.push_str(" (");
+            prompt.push_str(&single_line(branch));
+            prompt.push(')');
+        }
+    }
+    prompt.push_str(" > ");
+    prompt
+}
+
+fn single_line(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() {
+            escaped.extend(ch.escape_default());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped
+}
+
 fn system_prompt(cwd: &Path) -> Result<String> {
     let mut prompt = match local_system_prompt(cwd)? {
         Some(prompt) => prompt,
@@ -103,14 +144,24 @@ fn system_prompt(cwd: &Path) -> Result<String> {
             .replace("{cwd}", &cwd.to_string_lossy()),
     };
     let instructions = project_instructions(cwd)?;
-    if !instructions.is_empty() {
+    if let Some(instructions) = &instructions
+        && !instructions.is_empty()
+    {
         prompt.push_str("\n\nProject instructions:\n\n");
         prompt.push_str(&instructions.join("\n\n"));
     }
+    let date = time::OffsetDateTime::now_utc().date();
+    let git = if instructions.is_some() { "yes" } else { "no" };
+    prompt.push_str(&format!(
+        "\n\nEnvironment:\nCWD: {}\nOS: {}\nDate (UTC): {date}\nGit checkout: {git}",
+        cwd.display(),
+        env::consts::OS,
+    ));
     Ok(prompt)
 }
 
-fn project_instructions(cwd: &Path) -> Result<Vec<String>> {
+// None means there was no checkout; Some may contain no AGENTS.md files.
+fn project_instructions(cwd: &Path) -> Result<Option<Vec<String>>> {
     let mut directories = Vec::new();
     for dir in cwd.ancestors() {
         directories.push(dir);
@@ -144,10 +195,10 @@ fn project_instructions(cwd: &Path) -> Result<Vec<String>> {
                     }
                 }
             }
-            return Ok(instructions);
+            return Ok(Some(instructions));
         }
     }
-    Ok(Vec::new())
+    Ok(None)
 }
 
 fn local_system_prompt(cwd: &Path) -> Result<Option<String>> {
